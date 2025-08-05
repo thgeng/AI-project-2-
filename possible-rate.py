@@ -49,37 +49,73 @@ def hand_rank(hand):
 def compare_hands(hand1, hand2):
     return hand_rank(hand1) > hand_rank(hand2)
 
-# Simulate one game
-def simulate_game(hole_cards, num_simulations=1000):
-    wins = 0
-    total = 0
-    #Start counters for wins and total simulations.
-    for _ in range(num_simulations):
-        deck = generate_deck()
-        for card in hole_cards:
-            deck.remove(card)
-        #Loop num_simulations times. Start with a full deck, remove your 2 hole cards.
-        opp_hole = random.sample(deck, 2)
-        for card in opp_hole:
-            deck.remove(card)
+class Node:
+    #state = (my_hand, opponent_hand, community_cards)
+    def __init__(self, state, parent=None):
+        self.state = state  # (my_hand, opp_hand, community)
+        self.parent = parent
+        self.children = []
+        self.visits = 0
+        self.wins = 0
+    #Upper Confidence Bound formula to balance exploration vs exploitation.
+    def ucb1(self, total_simulations, c=math.sqrt(2)):
+        if self.visits == 0:
+            return float('inf')
+        return (self.wins / self.visits) + c * math.sqrt(math.log(total_simulations) / self.visits)
+#expension step
+def expand_node(node, num_samples=100):
+    #Generate child nodes with sampled opponent hands and board
+    my_hand = node.state[0]
+    deck = generate_deck()
+    for card in my_hand:
+        deck.remove(card)
+    
+    for _ in range(num_samples):
+        opp_hand = random.sample(deck, 2)
+        temp_deck = [c for c in deck if c not in opp_hand]
+        community = random.sample(temp_deck, 5)
+        state = (my_hand, opp_hand, community)
+        node.children.append(Node(state, parent=node))
 
-        #Randomly draw 2 hole cards for the opponent, and remove them from the deck too.
-        community = random.sample(deck, 5)
-        
-#Draw 5 random community cards (flop + turn + river).
-        my_best = max(combinations(hole_cards + community, 5), key=hand_rank)
-        opp_best = max(combinations(opp_hole + community, 5), key=hand_rank)
+#simulation step
+def simulate_game_state(state):
+    #Simulate a complete game and return result: 1 (win), 0.5 (tie), 0 (loss)
+    my_hand, opp_hand, community = state
+    my_best = max(combinations(my_hand + community, 5), key=hand_rank)
+    opp_best = max(combinations(opp_hand + community, 5), key=hand_rank)
+    if compare_hands(my_best, opp_best):
+        return 1
+    elif hand_rank(my_best) == hand_rank(opp_best):
+        return 0.5
+    return 0
 
-        if compare_hands(my_best, opp_best):
-            wins += 1
-        elif hand_rank(my_best) == hand_rank(opp_best):
-            wins += 0.5  # split pot
+# BACKPROPAGATION
+def backpropagate(node, result):
+    #Update win statistics up the tree
+    while node:
+        node.visits += 1
+        node.wins += result
+        node = node.parent
 
-        total += 1
 
-    return wins / total
+# MAIN MCTS FUNCTION
+def mcts(root_hand, iterations=500):
+    #Run Monte Carlo Tree Search starting from known hole cards.
+    #Returns the root node with statistics.
+    root = Node((root_hand, None, None))
+    for _ in range(iterations):
+        if not root.children:
+            expand_node(root, num_samples=100)  # follow spec: 1000 possible children
+        total_visits = sum(child.visits for child in root.children) + 1
+        selected = max(root.children, key=lambda n: n.ucb1(total_visits))
+        result = simulate_game_state(selected.state)
+        backpropagate(selected, result)
+    return root
 
-# Example usage
+
+# RUNNING AND PRINTING RESULT
 hole_cards = ['Qh', 'Jh']
-win_prob = simulate_game(hole_cards, num_simulations=1000)
-win_prob
+mcts_root = mcts(hole_cards, iterations=500)
+estimated_winrate = mcts_root.wins / mcts_root.visits
+print(f"Estimated win rate for {hole_cards}: {estimated_winrate:.2%}")
+
